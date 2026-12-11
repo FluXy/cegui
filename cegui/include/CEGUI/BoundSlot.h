@@ -70,7 +70,7 @@ public:
         Returns whether the slot which this object is tracking is still
         internally connected to the event.
     */
-    bool connected() const { return d_subscriber && d_subscriber->connected(); }
+    bool connected() const { return d_event && d_subscriber && d_subscriber->connected(); }
 
     /*!
     \brief

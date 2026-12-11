@@ -81,49 +81,52 @@ void Event::operator()(EventArgs& args)
     const bool wasBeingInvoked = d_isBeingInvoked;
     d_isBeingInvoked = true;
 
-    // Execute all subscribers, updating the 'handled' state as we go.
-    // Erase unsubscribed slots.
-    const auto itLast = d_slots.cend();
-    for (auto it = d_slots.begin(); it != itLast; )
+    for (const auto& groupAndSlot : d_slots)
     {
         // Hold a strong reference to prevent self-destruction
-        Connection curr = it->second;
-
-        // Call the handler
-        if (curr && (*curr->d_subscriber)(args))
+        const Connection curr = groupAndSlot.second;
+        if (curr && curr->connected() && (*curr->d_subscriber)(args))
             ++args.handled;
+    }
 
-        // Erase if unsubscribed
+    d_isBeingInvoked = wasBeingInvoked;
+    if (d_isBeingInvoked)
+        return;
+
+    // Detach inactive slots before releasing captures that may call back into this event.
+    decltype(d_slots) disconnected;
+    for (auto it = d_slots.begin(); it != d_slots.end(); )
+    {
         if (!it->second)
             it = d_slots.erase(it);
+        else if (!it->second->d_event)
+            disconnected.insert(d_slots.extract(it++));
         else
             ++it;
     }
 
-    d_isBeingInvoked = wasBeingInvoked;
+    for (const auto& groupAndSlot : disconnected)
+        groupAndSlot.second->d_subscriber->cleanup();
 }
 
 //----------------------------------------------------------------------------//
 void Event::unsubscribe(const BoundSlot& slot)
 {
+    // BoundSlot has marked the connection inactive. Dispatch still owns it until it returns.
+    if (d_isBeingInvoked)
+        return;
+
     // Try to find the slot in our collection
     auto it = std::find_if(d_slots.begin(), d_slots.end(), [&slot](const std::pair<const Group, Connection>& groupAndSlot)
     {
         return (*groupAndSlot.second) == slot;
     });
 
-    // Erase our reference to the slot, if we had one.
-    // Delay erasing if we are in the middle of the invocation loop.
     if (it != d_slots.end())
     {
-        if (d_isBeingInvoked)
-            it->second = nullptr;
-        else
-        {
-            // Remove the connection before destroying captures that may call back into the event.
-            auto disconnected = d_slots.extract(it);
-            disconnected.mapped()->d_subscriber->cleanup();
-        }
+        // Remove the connection before destroying captures that may call back into the event.
+        auto disconnected = d_slots.extract(it);
+        disconnected.mapped()->d_subscriber->cleanup();
     }
 }
 
